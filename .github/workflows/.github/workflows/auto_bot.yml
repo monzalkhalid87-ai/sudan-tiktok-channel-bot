@@ -1,0 +1,80 @@
+name: Sudan TikTok Trending Channel Bot
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "رابط فيديو للنشر الفوري في القناة (اختياري)"
+        required: false
+        default: ""
+      sender_number:
+        description: "رقم المرسل بصيغة دولية بدون +"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  run-trending-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg and yt-dlp
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          pip install --no-cache-dir requests yt-dlp
+
+      - name: Search TikTok, Summarize and Publish to Channel
+        env:
+          WHATSAPP_CHANNEL_ID: ${{ secrets.WHATSAPP_CHANNEL_ID }}
+          WA_BRIDGE_URL: ${{ secrets.WA_BRIDGE_URL }}
+          WA_BRIDGE_TOKEN: ${{ secrets.WA_BRIDGE_TOKEN }}
+          ADMIN_NUMBERS: ${{ secrets.ADMIN_NUMBERS }}
+          SEARCH_QUERIES: "خارجات سودانية,لقطات بارزة سودانية,ترند السودان ضحك,#خارجات_سودانية,#ترند_السودان"
+          RESULTS_PER_QUERY: "8"
+          CLIP_START_SEC: "5"
+          CLIP_DURATION_SEC: "6"
+          WATERMARK_TEXT: ${{ secrets.WATERMARK_TEXT }}
+          WATERMARK_FONT_SIZE: "18"
+          TAP_TEXT: ${{ secrets.TAP_TEXT }}
+          MANUAL_VIDEO_URL: ${{ github.event.inputs.video_url }}
+          MANUAL_SENDER: ${{ github.event.inputs.sender_number }}
+        run: |
+          python -u - << 'EOF'
+          import os
+          import bot
+
+          bot.ensure_storage()
+          manual_url = os.getenv("MANUAL_VIDEO_URL", "").strip()
+          manual_sender = os.getenv("MANUAL_SENDER", "").strip()
+
+          if manual_url:
+              res = bot.process_manual_link_request(
+                  manual_sender or (bot.ADMIN_NUMBERS[0] if bot.ADMIN_NUMBERS else ""),
+                  manual_url,
+              )
+              print("INSTANT LINK RESULT:", res, flush=True)
+              if not res.get("ok"):
+                  raise SystemExit(1)
+          else:
+              res = bot.run_single_auto_30m_cycle()
+              print("AUTO 30M TRENDING RESULT:", res, flush=True)
+          EOF
+
+      - name: Save queue and history so videos never repeat
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add storage/auto_queue.json storage/seen_tiktok_urls.json storage/sent_history.json || true
+          git diff --staged --quiet || git commit -m "Update queue and history"
+          git push
